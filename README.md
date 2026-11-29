@@ -1,6 +1,6 @@
 # page-source-check
 
-AI 코딩 에이전트(Claude Code, Codex)용 웹사이트 외부 노출 점검 스킬. 주소 하나로 브라우저에 배포된 파일과 응답 헤더를 수집해 정보 노출, 개인정보보호법 위반, 보안 설정 결함을 찾고, 코드 수정과 관리 화면 조치 순서를 제시합니다.
+AI 코딩 에이전트(Claude Code, Codex)용 웹사이트 점검 스킬. AI로 만든 홈페이지에서 자주 나는 보안·개인정보 실수를 주소 하나(또는 프로젝트 폴더)로 찾고, 코드에서 고칠 수 있는 것은 고치고, 계정에서 할 일은 순서로 안내합니다.
 
 ```
 이 웹사이트 점검해줘 https://example.com
@@ -16,8 +16,11 @@ AI 코딩 에이전트(Claude Code, Codex)용 웹사이트 외부 노출 점검 
 | 보안 헤더 | HSTS, CSP, X-Content-Type-Options, Referrer-Policy, 클릭재킹 방지(X-Frame-Options·`frame-ancestors`), 세션 쿠키 속성(`Secure`·`HttpOnly`·`SameSite`) |
 | 취약 라이브러리 | 알려진 취약점이 있는 버전의 jQuery(<3.5), Bootstrap(<3.4.1), AngularJS 1.x, Lodash(<4.17.21) |
 | 개인정보보호법 준수 | 연락처 수집 폼의 수집·이용 동의 고지(제15조), 개인정보 처리방침 게시(제30조), 처리방침에 빠진 외부 추적 서비스(위탁·국외 이전) |
-| 공개 파일 | robots.txt에 적힌 관리자 경로 |
-| `--own` (자기 소유 사이트 한정) | `.env`·`.git` 등 설정 파일 노출, 공개 키로 Supabase 테이블이 조회되는지(행 수준 보안 RLS), Firebase 실시간 DB 공개 규칙 |
+| 로그·출력 | 화면 코드의 `console` 출력에 담긴 입력값·개인정보, 오류 수집·세션 녹화 도구(Sentry, LogRocket, Hotjar, Clarity 등) 사용 |
+| AI·비용 | 브라우저에서 AI API(OpenAI, Anthropic, Gemini 등) 직접 호출, 공개용 환경 변수(`VITE_`, `NEXT_PUBLIC_` 등)에 든 비밀값 |
+| 공개 파일·응답 | robots.txt의 관리자 경로, 링크·사이트맵의 테스트·관리용 페이지, CORS 전체 허용, 오류 화면의 서버 경로·스택 노출 |
+| `--own` (자기 소유 사이트 한정) | 숨은 파일 노출(`.env`·`.git`·DB 백업 등, 내용 표식으로 판별), 잊은 관리·테스트 경로, API 문서·디버그 화면, 디렉터리 목록, 공개 키로 Supabase 테이블 조회(RLS), Supabase·Firebase Storage 목록, Firebase 실시간 DB |
+| 프로젝트 폴더 | `.env` 깃 추적·커밋 이력·`.gitignore`, 마이그레이션의 RLS 미적용 테이블·`using (true)` 정책·`grant ... on all tables ... to anon`·공개 버킷, Firebase 규칙 `if true`, Stripe 웹훅 서명 검증 누락, 클라이언트 금액 신뢰, AI·문자·메일 호출의 사용량 제한, 서버 함수의 요청 본문 로깅 |
 
 단일 페이지 앱과 AI 빌더(Lovable, Bolt, v0)로 만든 사이트는 내용이 JS에 있어서, HTML 외에 같은 사이트의 JS 묶음 파일까지 수집합니다(페이지 20, 파일 40).
 
@@ -34,15 +37,25 @@ AI 코딩 에이전트(Claude Code, Codex)용 웹사이트 외부 노출 점검 
 ```
 Codex는 `~/.codex/skills/`(또는 프로젝트 `.agents/skills/`)에 같은 폴더를 둡니다. 의존성: Python 3 표준 라이브러리.
 
-직접 실행: `python3 skills/page-source-check/scripts/scan.py <url|dir> [--own]`
+직접 실행: `python3 skills/page-source-check/scripts/scan.py <url|dir> [--own]` (윈도우는 `python` 또는 `py`)
+
+계정 안에서만 할 수 있는 조치(AI 대화 공유 링크, API 사용 한도, Supabase 화면 설정, 호스팅 로그, 드라이브 공유)는 `references/account-checklist.md`에 순서로 정리했습니다.
 
 ## 한계
 
-로그인 이후 화면, 서버 쪽 로직(권한 우회 등), Supabase·Firebase 외 백엔드, 남의 사이트 DB 권한은 보지 않습니다. 침투 테스트를 대체하지 않습니다.
+로그인 이후 화면, 다른 사용자 데이터 접근(IDOR) 같은 실제 권한 우회, Supabase·Firebase 외 백엔드, 남의 사이트 DB 권한은 보지 않습니다. DB는 읽기만 시험하고 쓰기·반복 호출 시험은 하지 않습니다. 폴더 점검의 '(확인 필요)' 항목은 코드 패턴으로 짐작한 결과입니다. 침투 테스트와 법률 검토를 대체하지 않습니다.
 
 ## 사용 원칙
 
 타인 사이트는 공개 응답만 수집합니다. `--own`과 수정 기능은 소유했거나 점검 권한을 받은 사이트에만 쓰세요.
+
+## 참고한 프로젝트
+
+점검 항목을 정할 때 아래 공개 프로젝트를 참고했습니다(코드는 새로 작성).
+- [raroque/vibe-security-skill](https://github.com/raroque/vibe-security-skill) (MIT): 공개용 환경 변수 접두어, RLS `using (true)`·Storage, 결제 웹훅, AI 사용 한도
+- [benavlabs/vibe-check](https://github.com/benavlabs/vibe-check) (MIT): 내용 표식으로 숨은 파일 판별, 디버그·API 문서 경로, CORS, 오류 화면
+- [globalmpc/vibe-preflight](https://github.com/globalmpc/vibe-preflight) (MIT): 비용·남용(사용량 제한) 관점
+- [Perufitlife/supabase-security-skill](https://github.com/Perufitlife/supabase-security-skill): `grant ... to anon` 일괄 권한 문제
 
 ---
 MIT · 이효율 (Threads @leehyoyoul)
