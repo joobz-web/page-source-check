@@ -33,6 +33,9 @@ SECRET_PATTERNS = [
     ("GitHub 토큰", re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")),
     ("Slack 토큰", re.compile(r"xox[baprs]-[A-Za-z0-9\-]{10,}")),
     ("SendGrid 키", re.compile(r"SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}")),
+    ("Resend 메일 키", re.compile(r"(?<![A-Za-z0-9_])re_[A-Za-z0-9]{8}_[A-Za-z0-9]{20,}")),
+    ("Brevo 메일 키", re.compile(r"xkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}")),
+    ("Mailgun 키", re.compile(r"(?<![A-Za-z0-9])key-[0-9a-f]{32}(?![0-9a-f])")),
     ("토스페이먼츠 시크릿 키", re.compile(r"live_sk_[A-Za-z0-9]{20,}")),
     ("개인 키(PRIVATE KEY)", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
 ]
@@ -84,6 +87,11 @@ FORM_TABLE_WORDS = re.compile(r"consult|inquir|contact|lead|appl(?:y|ica)|reserv
 ADMIN_PW_CLIENT = re.compile(r"""(?<![a-z_])(?:admin_?pw|admin_?pass(?:word)?|adminPassword|passcode|관리자\s*비밀번호)\s*(?:===|==)\s*["'`][^"'`\n]{3,40}["'`]""", re.I)
 # 비밀번호 확인을 브라우저에서 (=== row.password 형태)
 PW_CLIENT_CMP = re.compile(r"""(?:===|==)\s*\w{1,20}\.(?:password|passwd|pw)\b""")
+# 압축된 코드: const a="admin",b="1234"; … r===a&&s===b (아이디·비밀번호 상수 비교)
+MIN_CRED_CMP = re.compile(r"""\b\w{1,3}\s*===\s*([A-Za-z_$][\w$]{0,30})\s*&&\s*\w{1,3}\s*===\s*([A-Za-z_$][\w$]{0,30})""")
+LOGIN_WORDS = re.compile(r"(?i)비밀번호|password|passwd|로그인|login|admin")
+# 화면 코드가 고객 표를 불러와 그대로 console에 찍는 경우
+SELECT_THEN_LOG = re.compile(r"""\.from\(\s*["'`]([A-Za-z0-9_]+)["'`]\s*\)\s*\.select\([^)]*\)(?:(?!\.from\(|\bfunction\b).){0,260}?console\.(?:log|info|debug)\(""", re.S)
 FIREBASE_BUCKET = re.compile(r"""storageBucket["']?\s*:\s*["']([a-z0-9.\-]+\.(?:appspot\.com|firebasestorage\.app))["']""")
 
 COMMENT_HTML = re.compile(r"<!--(.*?)-->", re.S)
@@ -278,6 +286,23 @@ def scan_text(name, text):
         if FORM_TABLE_WORDS.search(m.group(1)):
             supabase.setdefault("form_reads", set()).add(m.group(1))
     if is_js:
+        for m in MIN_CRED_CMP.finditer(text):
+            ctx = text[max(0, m.start() - 600): m.end() + 300]
+            if not LOGIN_WORDS.search(ctx):
+                continue
+            ids = []
+            for ident in (m.group(1), m.group(2)):
+                d = re.search(r"(?<![\w$.])" + re.escape(ident) + r"""\s*=\s*["'`]([^"'`\n]{3,40})["'`]""", text)
+                if d:
+                    ids.append(d.group(1))
+            if len(ids) == 2:
+                add("높음", f"{name}:{line_of(text, m.start())}", "관리자 아이디·비밀번호가 화면 코드에 박힘", f"{mask(ids[0], 1)} / {mask(ids[1], 1)}",
+                    "관리자 로그인 아이디·비밀번호가 화면 코드에 글자로 들어 있고 브라우저에서 비교해요. 누구나 소스에서 읽을 수 있어요. 이런 화면은 보통 공개 키로 명단을 불러오니, 비밀번호를 바꾸고 로그인을 서버 인증(예: Supabase 로그인 + 관리자 역할)으로 옮기세요")
+                supabase["client_gate"] = True
+        for m in SELECT_THEN_LOG.finditer(text):
+            if FORM_TABLE_WORDS.search(m.group(1)):
+                add("높음", f"{name}:{line_of(text, m.start())}", "고객 표 내용을 콘솔에 출력", m.group(1),
+                    "페이지가 고객 표를 불러와 console에 그대로 찍어요. 이 코드가 방문자 화면에서 돌면 다른 고객 정보가 누구 브라우저에든 찍혀요. 테스트용 출력이니 지우고, 그 표가 공개 키에 열려 있는지 잠금(RLS)을 확인하세요")
         for m in ADMIN_PW_CLIENT.finditer(text):
             add("높음", f"{name}:{line_of(text, m.start())}", "관리자 비밀번호가 화면 코드에 박힘", m.group()[:40],
                 "관리자 로그인 비밀번호가 화면 코드에 글자로 들어 있어요. 페이지 소스 보기만 하면 누구나 봐요. 로그인은 서버(예: Supabase 인증)로 처리하세요")
@@ -465,6 +490,10 @@ def check_site(start, headers, final_url, assets):
                 continue
             add("낮음", "/robots.txt", "숨기려는 주소가 공개됨", m.group(1), "robots.txt는 누구나 봐요. 관리자 주소는 여기 적지 말고 로그인으로 막으세요")
     for t in sorted(supabase.get("form_reads", [])):
+        if supabase.get("client_gate"):
+            add("높음", f"Supabase 표 {t}", "로그인 없이 명단을 불러오게 짜임", t,
+                "관리자 확인을 브라우저에서만 하고 이 표의 명단은 공개 키로 불러와요. 이 화면이 작동하려면 명단이 공개 키에 열려 있어야 해서, 주소와 공개 키만 있으면 누구나 같은 요청으로 읽을 수 있는 구조예요. 서버 인증과 '관리자만 읽기' 잠금(RLS)으로 바꾸세요 (코드 구조로 판단, 실제 열림은 --own으로 확인)")
+            continue
         add("참고", f"Supabase 표 {t}", "신청 명단을 화면 코드에서 불러옴", t,
             "관리자 화면이 이 표의 명단을 화면 코드에서 공개 키로 불러와요. 로그인한 관리자만 읽게 잠금(RLS)이 걸려 있지 않으면, 주소와 공개 키만으로 명단이 통째로 열려요. 그 표의 정책이 '관리자만 읽기'인지 꼭 확인하세요 (확인 필요)")
 

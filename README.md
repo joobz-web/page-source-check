@@ -11,14 +11,14 @@ AI 코딩 에이전트(Claude Code, Codex)용 웹사이트 점검 스킬. AI로 
 | 영역 | 항목 |
 |---|---|
 | 정보 노출 | HTML·CSS·JS 주석 속 작업 메모, 코드에 직접 들어간 개인정보(휴대폰·주민번호·개인 메일), 내부 경로·스테이징 주소, 공개된 소스맵과 그 안의 원본 코드(`sourcesContent`) |
-| 비밀키 노출 | OpenAI·Anthropic·Stripe·AWS·GitHub·Slack 키 형식, Supabase 키의 역할 판별(JWT 해독으로 공개용 `anon`과 관리자용 `service_role` 구분), `sb_secret_` |
+| 비밀키 노출 | OpenAI·Anthropic·Stripe·AWS·GitHub·Slack·메일 발송(SendGrid·Resend·Brevo·Mailgun) 키 형식, Supabase 키의 역할 판별(JWT 해독으로 공개용 `anon`과 관리자용 `service_role` 구분), `sb_secret_` |
 | 전송 구간 보안 | HTTPS 적용, HTTP→HTTPS 자동 전환, 혼합 콘텐츠 |
 | 보안 헤더 | HSTS, CSP, X-Content-Type-Options, Referrer-Policy, 클릭재킹 방지(X-Frame-Options·`frame-ancestors`), 세션 쿠키 속성(`Secure`·`HttpOnly`·`SameSite`) |
 | 취약 라이브러리 | 알려진 취약점이 있는 버전의 jQuery(<3.5), Bootstrap(<3.4.1), AngularJS 1.x, Lodash(<4.17.21) |
 | 개인정보보호법 준수 | 연락처 수집 폼의 수집·이용 동의 고지(제15조), 개인정보 처리방침 게시(제30조), 처리방침에 빠진 외부 추적 서비스(위탁·국외 이전) |
 | 로그·출력 | 화면 코드의 `console` 출력에 담긴 입력값·개인정보, 오류 수집·세션 녹화 도구(Sentry, LogRocket, Hotjar, Clarity 등) 사용 |
 | AI·비용 | 브라우저에서 AI API(OpenAI, Anthropic, Gemini 등) 직접 호출, 공개용 환경 변수(`VITE_`, `NEXT_PUBLIC_` 등)에 든 비밀값 |
-| 관리자·명단 | 관리자 로그인 비밀번호가 화면 코드에 글자로 박혔는지, 비밀번호 확인을 브라우저에서 하는지, 신청·문의 명단을 화면 코드에서 공개 키로 불러오는지(로그인 뒤·RLS 확인 필요) |
+| 관리자·명단 | 관리자 로그인 아이디·비밀번호가 화면 코드에 글자로 박혔는지(압축된 코드 포함), 그런 화면이 공개 키로 명단을 불러오는지(로그인 없이 명단을 읽게 짜인 구조), 고객 표를 불러와 console에 찍는 코드, 비밀번호 확인을 브라우저에서 하는지, 신청·문의 명단을 화면 코드에서 공개 키로 불러오는지(로그인 뒤·RLS 확인 필요) |
 | 공개 파일·응답 | robots.txt의 관리자 경로, 링크·사이트맵의 테스트·관리용 페이지, CORS 전체 허용, 오류 화면의 서버 경로·스택 노출 |
 | `--own` (자기 소유 사이트 한정) | 숨은 파일 노출(`.env`·`.git`·DB 백업 등, 내용 표식으로 판별), 잊은 관리·테스트 경로, API 문서·디버그 화면, 디렉터리 목록, 공개 키로 Supabase 테이블 조회(RLS), Supabase·Firebase Storage 목록, Firebase 실시간 DB |
 | 프로젝트 폴더 | `.env` 깃 추적·커밋 이력·`.gitignore`, 마이그레이션의 RLS 미적용 테이블·`using (true)` 정책·`grant ... on all tables ... to anon`·공개 버킷, Firebase 규칙 `if true`, Stripe 웹훅 서명 검증 누락, 클라이언트 금액 신뢰, AI·문자·메일 호출의 사용량 제한, 서버 함수의 요청 본문 로깅 |
