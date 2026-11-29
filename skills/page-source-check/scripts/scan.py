@@ -76,6 +76,14 @@ SERVER_LOG_BODY = re.compile(r"console\.(?:log|info|error|warn)\([^;\n]{0,80}(?:
 AI_DIRECT = re.compile(r"https://(api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com|api\.mistral\.ai|api\.perplexity\.ai)")
 PUBLIC_ENV_SECRET = re.compile(r"\b((?:NEXT_PUBLIC|VITE|EXPO_PUBLIC|REACT_APP|PUBLIC|NUXT_PUBLIC)_[A-Z0-9_]*(?:SECRET|SERVICE_ROLE|PRIVATE|OPENAI|ANTHROPIC|CLAUDE|GEMINI|STRIPE_SK|SK_LIVE|ADMIN)[A-Z0-9_]*)\b")
 TABLE_FROM = re.compile(r"""\.from\(\s*["'`]([A-Za-z_][A-Za-z0-9_]{1,60})["'`]\s*\)""")
+# 화면 코드에서 명단을 불러오는 표 (.from("x").select)
+TABLE_SELECT = re.compile(r"""\.from\(\s*["'`]([A-Za-z_][A-Za-z0-9_]{1,60})["'`]\s*\)\s*\.select""")
+# 고객 신청·문의·예약처럼 보이는 표 이름
+FORM_TABLE_WORDS = re.compile(r"consult|inquir|contact|lead|appl(?:y|ica)|reserv|booking|regist|request|submission|quote|customer|order|signup|문의|상담|신청|예약|견적|고객", re.I)
+# 관리자 로그인 비밀번호를 화면 코드에 글자로 박아 비교 (weak_password 등 라이브러리 잡음 제외)
+ADMIN_PW_CLIENT = re.compile(r"""(?<![a-z_])(?:admin_?pw|admin_?pass(?:word)?|adminPassword|passcode|관리자\s*비밀번호)\s*(?:===|==)\s*["'`][^"'`\n]{3,40}["'`]""", re.I)
+# 비밀번호 확인을 브라우저에서 (=== row.password 형태)
+PW_CLIENT_CMP = re.compile(r"""(?:===|==)\s*\w{1,20}\.(?:password|passwd|pw)\b""")
 FIREBASE_BUCKET = re.compile(r"""storageBucket["']?\s*:\s*["']([a-z0-9.\-]+\.(?:appspot\.com|firebasestorage\.app))["']""")
 
 COMMENT_HTML = re.compile(r"<!--(.*?)-->", re.S)
@@ -266,6 +274,16 @@ def scan_text(name, text):
             "이 접두어(VITE_, NEXT_PUBLIC_ 등)가 붙은 값은 화면 코드에 그대로 실려 누구나 봐요. 비밀키는 접두어 없는 서버 변수로 옮기고 키를 새로 발급하세요")
     for m in TABLE_FROM.finditer(text):
         supabase.setdefault("tables", set()).add(m.group(1))
+    for m in TABLE_SELECT.finditer(text):
+        if FORM_TABLE_WORDS.search(m.group(1)):
+            supabase.setdefault("form_reads", set()).add(m.group(1))
+    if is_js:
+        for m in ADMIN_PW_CLIENT.finditer(text):
+            add("높음", f"{name}:{line_of(text, m.start())}", "관리자 비밀번호가 화면 코드에 박힘", m.group()[:40],
+                "관리자 로그인 비밀번호가 화면 코드에 글자로 들어 있어요. 페이지 소스 보기만 하면 누구나 봐요. 로그인은 서버(예: Supabase 인증)로 처리하세요")
+        for m in PW_CLIENT_CMP.finditer(text):
+            add("중간", f"{name}:{line_of(text, m.start())}", "비밀번호 확인을 브라우저에서 함", m.group()[:40],
+                "비밀번호를 화면 코드에서 비교해요. 비밀번호가 브라우저로 내려온다는 뜻이라, 서버 인증으로 바꾸는 게 안전해요 (확인 필요)")
     for m in FIREBASE_BUCKET.finditer(text):
         supabase.setdefault("fb_buckets", set()).add(m.group(1))
     # 주석
@@ -446,6 +464,9 @@ def check_site(start, headers, final_url, assets):
             if re.fullmatch(r"/?(wp-admin|admin|dashboard|manage|private)/?\*?", m.group(1), re.I):
                 continue
             add("낮음", "/robots.txt", "숨기려는 주소가 공개됨", m.group(1), "robots.txt는 누구나 봐요. 관리자 주소는 여기 적지 말고 로그인으로 막으세요")
+    for t in sorted(supabase.get("form_reads", [])):
+        add("참고", f"Supabase 표 {t}", "신청 명단을 화면 코드에서 불러옴", t,
+            "관리자 화면이 이 표의 명단을 화면 코드에서 공개 키로 불러와요. 로그인한 관리자만 읽게 잠금(RLS)이 걸려 있지 않으면, 주소와 공개 키만으로 명단이 통째로 열려요. 그 표의 정책이 '관리자만 읽기'인지 꼭 확인하세요 (확인 필요)")
 
 
 def check_own(start):
