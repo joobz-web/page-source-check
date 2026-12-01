@@ -200,6 +200,11 @@ def line_of(text, idx):
 
 
 CONSOLE_SEEN = set()
+# 봇·자동 공격 대비: 폼 방어 장치, 신청마다 나가는 알림, 브라우저에서 바로 저장
+BOT = {"guard": set(), "netlify": False, "notify": [], "inserts": set()}
+BOT_GUARD = re.compile(r"(?i)g-recaptcha|grecaptcha|recaptcha/api|hcaptcha|cf-turnstile|challenges\.cloudflare\.com/turnstile|turnstile|netlify-honeypot|data-netlify-recaptcha|name=[\"']bot-field|honeypot|friendlycaptcha|altcha")
+TABLE_INSERT = re.compile(r"""\.from\(\s*["'`]([A-Za-z_][A-Za-z0-9_]{1,60})["'`]\s*\)\s*\.(?:insert|upsert)\(""")
+NOTIFY_CALL = re.compile(r"""(?:functions\.invoke\(\s*["'`]([A-Za-z0-9_\-]*(?:sms|mms|kakao|alimtalk|notif|send|mail|email|message|solapi|aligo|twilio|slack|telegram)[A-Za-z0-9_\-]*)["'`]|fetch\(\s*["'`]((?:/\.netlify/functions|/api)/[A-Za-z0-9_\-/]*(?:sms|kakao|alimtalk|notif|send|mail|email|message|contact|inquiry)[A-Za-z0-9_\-/]*)["'`])""", re.I)
 
 
 def scan_text(name, text):
@@ -282,6 +287,15 @@ def scan_text(name, text):
             "이 접두어(VITE_, NEXT_PUBLIC_ 등)가 붙은 값은 화면 코드에 그대로 실려 누구나 봐요. 비밀키는 접두어 없는 서버 변수로 옮기고 키를 새로 발급하세요")
     for m in TABLE_FROM.finditer(text):
         supabase.setdefault("tables", set()).add(m.group(1))
+    for m in BOT_GUARD.finditer(text):
+        BOT["guard"].add(m.group().lower()[:30])
+    if re.search(r"""data-netlify=["']true|netlify(?:=|>|\s)""", text) and "<form" in text.lower():
+        BOT["netlify"] = True
+    for m in TABLE_INSERT.finditer(text):
+        if FORM_TABLE_WORDS.search(m.group(1)):
+            BOT["inserts"].add(m.group(1))
+    for m in NOTIFY_CALL.finditer(text):
+        BOT["notify"].append((f"{name}:{line_of(text, m.start())}", m.group(1) or m.group(2)))
     for m in TABLE_SELECT.finditer(text):
         if FORM_TABLE_WORDS.search(m.group(1)):
             supabase.setdefault("form_reads", set()).add(m.group(1))
@@ -438,6 +452,28 @@ def check_site(start, headers, final_url, assets):
             if collects and not re.search(r"개인정보.{0,40}(동의|수집)|(수집|이용).{0,20}동의|privacy|consent", f, re.I | re.S):
                 add("높음", f"{path}:{line_of(html, fm.start())}", "동의 없는 개인정보 수집", "이름·연락처를 받는 폼에 수집·이용 동의 문구가 없어요",
                     "개인정보보호법 제15조: 수집 항목, 목적, 보유 기간, 거부 권리를 알리고 동의를 받아야 해요")
+    # 봇·자동 공격: 연락처를 받는 폼이나 브라우저에서 바로 저장하는 신청 표가 있는데 방어 장치가 안 보이면
+    if collects_any or BOT["inserts"]:
+        where = ", ".join(sorted(BOT["inserts"])[:3]) or "상담·신청 폼"
+        if not BOT["guard"] and not BOT["netlify"]:
+            lvl = "중간"
+            why = ("요즘은 봇이 새 사이트를 자동으로 돌면서 폼에 가짜 신청을 넣어요. 진짜 신청이 묻히고, 신청마다 문자·메일이 나가면 그 비용도 나가요. "
+                   "보이지 않는 함정 칸(허니팟)이나 Cloudflare Turnstile 같은 봇 확인을 넣고, 서버에서 같은 사람(IP)의 반복 신청을 막으세요")
+            if BOT["inserts"]:
+                why = "신청이 브라우저에서 DB로 바로 저장돼서, 봇은 화면을 거치지 않고 공개 키로 같은 요청을 무제한 보낼 수 있어요. " + why
+            add(lvl, where, "폼에 봇 막는 장치가 안 보임", "허니팟·캡차·Turnstile 흔적 없음", why)
+        elif BOT["netlify"] and not BOT["guard"]:
+            add("참고", where, "넷리파이 기본 스팸 필터만 사용", "data-netlify 폼",
+                "넷리파이 폼은 기본 스팸 필터가 있어요. 함정 칸(netlify-honeypot)을 하나 더 넣으면 봇 신청이 크게 줄어요")
+    if BOT["notify"] and not BOT["guard"]:
+        seen = set()
+        for where, fn in BOT["notify"]:
+            if fn in seen or re.search(r"(?i)pay|approve|cancel|reconcile", fn):
+                continue
+            seen.add(fn)
+            add("중간", where, "신청마다 알림 발송 + 봇 방어 없음(확인 필요)", fn,
+                "화면 코드가 이 기능을 바로 불러요. 봇이 반복해서 부르면 문자·알림톡·메일이 계속 나가 요금 폭탄이나 문자 폭탄이 될 수 있어요. "
+                "서버에서 봇 확인과 반복 횟수 제한을 걸고, 문자 서비스에 하루 한도를 정하세요")
     if collects_any and not has_policy:
         add("중간", "전체 페이지", "개인정보 처리방침 링크 없음", "-", "개인정보보호법 제30조: 개인정보를 받는 사이트는 처리방침을 공개해야 해요")
     found = {}
@@ -667,6 +703,11 @@ def check_folder(folder, texts):
             add("높음", f"{k}:{line_of(v, m.start())}", "화면에서 보낸 금액으로 결제(확인 필요)", m.group()[:50],
                 "방문자가 금액을 바꿔 보낼 수 있어요. 금액은 서버에서 상품 번호로 찾아 쓰세요")
     # 5) AI·문자·메일 호출에 사용량 제한
+    handlers = [k for k, v in texts.items() if re.search(r"(?i)(netlify/functions|supabase/functions|(^|/)api/|app/api/|server)", k)
+                and re.search(r"(?i)contact|inquir|consult|booking|reserv|apply|문의|상담|신청|예약", k + v[:4000])]
+    if handlers and not re.search(r"(?i)siteverify|turnstile|recaptcha|hcaptcha|honeypot|bot-field|rate.?limit|ratelimit|limiter|upstash|throttle", allcode):
+        add("중간", ", ".join(handlers[:3]), "신청 처리 코드에 봇 확인·횟수 제한이 안 보임(확인 필요)", "상담·신청을 받는 서버 코드",
+            "봇이 자동으로 신청을 수천 개 넣어도 다 받아요. 봇 확인 토큰을 서버에서 검증(Turnstile siteverify 등)하고, 같은 IP의 반복 신청을 막으세요")
     calls = [k for k, v in texts.items() if re.search(r"(?i)(netlify/functions|supabase/functions|(^|/)api/|app/api/|server)", k)
              and re.search(r"(?i)openai|anthropic|generativelanguage|@google/genai|resend|sendgrid|twilio|solapi|aligo", v)]
     if calls and not re.search(r"(?i)rate.?limit|ratelimit|limiter|upstash|throttle|quota|사용\s*한도", allcode):
